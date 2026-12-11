@@ -14,6 +14,7 @@
 #include <float.h>
 #include <string.h>
 #include <stdint.h>
+#include <stddef.h>
 
 static NSString * const XEDestinationKey = @"XEnhanced.LinkDestination";
 static NSString * const XECleanKey = @"XEnhanced.RemoveTracking";
@@ -976,7 +977,11 @@ typedef NS_ENUM(NSInteger, XESettingsPage) {
 }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
     if (self.page==XESettingsHome && section!=2) return nil;
-    if (self.page==XESettingsHome) return [NSString stringWithFormat:@"XEnhanced %s\n%@", XEVersion(), self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPad ? @"iPad · 縦横対応" : @"iPhone · 純正レイアウト / 下部タブ編集"];
+    if (self.page==XESettingsHome) {
+        BOOL phone=self.traitCollection.userInterfaceIdiom==UIUserInterfaceIdiomPhone;
+        NSString *footer=[NSString stringWithFormat:@"XEnhanced %s\n%@",XEVersion(),phone?@"iPhone · 純正レイアウト / 下部タブ編集":@"iPad · 縦横対応"];
+        return footer;
+    }
     section=[self sections][section].integerValue;
     if (section==20) return @"対応する純正ビューがある場合に反映します。設定を閉じてタイムラインを開き直してください。";
     if (section==21) return @"ポストのメニューに表示します。純正メニューを検出できない場合は共有ボタンを長押ししてください。";
@@ -6125,6 +6130,19 @@ static BOOL XEGrokPostSwitch(id key) {
         ([key isEqualToString:@"grok_translations_post_translation_is_enabled"] ||
          [key isEqualToString:@"grok_translations_post_inline_translation_is_enabled"]);
 }
+// NeoFreeBird's media-carousel rules identify these three native feature switches.
+// X 12.49 ships them enabled for iPhone; preserve that UI when an experiment
+// selects the legacy grid. Do not override iPad or unrelated feature switches.
+static BOOL XEPhoneMediaCarouselSwitch(id key) {
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
+        ![key isKindOfClass:NSString.class]) return NO;
+    return [key isEqualToString:@"ios_ui_multi_media_carousel_enabled"] ||
+           [key isEqualToString:@"ios_ui_multi_media_carousel_avatar_avoidance_enabled"] ||
+           [key isEqualToString:@"ios_ui_quote_tweet_multi_media_carousel_enabled"];
+}
+static BOOL XEForceNativeDisplaySwitch(id key) {
+    return XEGrokPostSwitch(key) || XEPhoneMediaCarouselSwitch(key);
+}
 static NSMutableSet<NSString *> *XEGrokInstalled;
 static void XEInstallGrokSwitch(Class cls, NSString *name, BOOL objectResult) {
     if (!cls) return;
@@ -6141,14 +6159,14 @@ static void XEInstallGrokSwitch(Class cls, NSString *name, BOOL objectResult) {
     NSString *parentIdentity=[NSString stringWithFormat:@"%@/%@",NSStringFromClass(class_getSuperclass(cls)),name];
     if (inherited && previous==method_getImplementation(inherited) && [XEGrokInstalled containsObject:parentIdentity]) return;
     IMP replacement=objectResult ? imp_implementationWithBlock(^id(id owner, id key) {
-        return XEGrokPostSwitch(key) ? @YES:((id (*)(id,SEL,id))previous)(owner,sel,key);
+        return XEForceNativeDisplaySwitch(key) ? @YES:((id (*)(id,SEL,id))previous)(owner,sel,key);
     }):imp_implementationWithBlock(^BOOL(id owner, id key) {
-        return XEGrokPostSwitch(key) ? YES:((BOOL (*)(id,SEL,id))previous)(owner,sel,key);
+        return XEForceNativeDisplaySwitch(key) ? YES:((BOOL (*)(id,SEL,id))previous)(owner,sel,key);
     });
     if (!replacement) return;
     if (!XEReplace(cls,sel,replacement)) { imp_removeBlock(replacement); return; }
     [XEGrokInstalled addObject:identity];
-    NSLog(@"[XEnhanced] native Grok translation switch installed %@",identity);
+    NSLog(@"[XEnhanced] native display switch installed %@",identity);
 }
 static void XEInstallGrokTranslation(void) {
     for (NSString *className in @[@"TFSFeatureSwitches",@"TFSInstrumentedFeatureSwitches"]) {
@@ -6964,6 +6982,7 @@ static void XEAvatarApplyPost(UIView *post) {
     NSString *report=[NSString stringWithFormat:@"%@ %.1f -> %.1f / content %@",NSStringFromClass(avatar.class),native.size.width,size,content?NSStringFromClass(content.class):@"not matched"];
     if (![last isEqualToString:report]) { last=report; NSLog(@"[XEnhanced.Avatar] %@",report); }
 }
+static void XERefreshEmptyAttribution(UIView *v);
 static void XEAvatarWatchPost(UIView *post) {
     static NSMutableSet *classes;
     if (!classes) classes=[NSMutableSet new];
@@ -6987,36 +7006,297 @@ static void XEAvatarWatchPost(UIView *post) {
     [classes addObject:name];
 }
 static char XEEmptyAttributionKey;
-static NSHashTable<UILabel *> *XEEmptyAttributionLabels;
-static void XERefreshEmptyAttribution(UIView *v) {
-    if (![v isKindOfClass:UILabel.class]) return;
-    UILabel *label=(UILabel *)v;
-    UIView *post=XEPostAncestor(v);
-    NSString *text=[(label.attributedText.string ?: label.text ?: @"") stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSMutableCharacterSet *spacing=[NSCharacterSet.whitespaceAndNewlineCharacterSet mutableCopy];
-    [spacing addCharactersInString:@"\u200B\u200E\u200F\u2060\uFEFF"];
-    NSString *normalized=[[text componentsSeparatedByCharactersInSet:spacing] componentsJoinedByString:@""];
-    BOOL match=post && XENativeMediaBranch(v,post) && [@[@"投稿者:",@"投稿者：",@"・投稿者:",@"・投稿者：",@"·投稿者:",@"·投稿者：",@"•投稿者:",@"•投稿者：",@"·From:",@"•From:",@"From:"] containsObject:normalized];
-    if (!match && post && [@[@"・",@"·",@"•"] containsObject:normalized]) {
-        for (UIView *parent=v;parent && parent!=post;parent=parent.superview) {
-            NSString *name=NSStringFromClass(parent.class).lowercaseString;
-            if ([name containsString:@"attribution"] || [name containsString:@"credit"]) { match=YES; break; }
+static NSHashTable<UIView *> *XEEmptyAttributionLabels;
+static NSString *XEAttributionStringValue(id value, NSUInteger depth) {
+    if ([value isKindOfClass:NSString.class]) return value;
+    if ([value isKindOfClass:NSAttributedString.class]) return [value string];
+    if (!value || !depth || [value isKindOfClass:UIView.class]) return nil;
+    for (NSString *key in @[@"string", @"attributedString", @"attributedText", @"text", @"plainText"]) {
+        id next=XEGet(value,key);
+        if (!next || next==value) continue;
+        NSString *text=XEAttributionStringValue(next,depth-1);
+        if (text.length) return text;
+    }
+    return nil;
+}
+static BOOL XEIsMediaMetadataComponent(UIView *v) {
+    NSString *name=NSStringFromClass(v.class).lowercaseString;
+    return [name containsString:@"statusmediametadataview"] ||
+        [name containsString:@"mediaattachmentattribution"] ||
+        [name containsString:@"mediaattachmenthashtagvideoattribution"] ||
+        [name containsString:@"mediaattributionpill"] ||
+        [name containsString:@"videoattribution"] ||
+        [name containsString:@"foundmediaitemattribution"];
+}
+static id XEAttributionObjectIvar(id object, NSString *name) {
+    // Do not interpret Swift value types, raw pointers or scalar ivars as objects.
+    Ivar ivar=object ? class_getInstanceVariable(object_getClass(object),name.UTF8String) : NULL;
+    const char *encoding=ivar ? ivar_getTypeEncoding(ivar) : NULL;
+    if (!encoding || encoding[0]!='@') return nil;
+    return object_getIvar(object,ivar);
+}
+static NSString *XEAttributionText(UIView *v) {
+    BOOL metadata=XEIsMediaMetadataComponent(v);
+    NSArray *keys=metadata ? @[@"metadataText", @"attributionText", @"attributionString", @"attributionAccessibilityText", @"attributedText", @"text", @"attributedString"] : @[@"attributedText", @"text", @"attributedString", @"attributionText", @"attributionString"];
+    for (NSString *key in keys) {
+        NSString *string=XEAttributionStringValue(XEGet(v,key),2);
+        if (string.length) return string;
+        if (metadata) {
+            string=XEAttributionStringValue(XEAttributionObjectIvar(v,key),2);
+            if (!string.length) string=XEAttributionStringValue(XEAttributionObjectIvar(v,[@"_" stringByAppendingString:key]),2);
+            if (string.length) return string;
         }
     }
+    if ([v.layer isKindOfClass:CATextLayer.class]) {
+        NSString *text=XEAttributionStringValue(((CATextLayer *)v.layer).string,1);
+        if (text.length) return text;
+    }
+    NSString *name=NSStringFromClass(v.class).lowercaseString;
+    if (metadata || [name containsString:@"attribution"] || [name containsString:@"credit"] ||
+        [name containsString:@"label"] || [name containsString:@"textview"]) {
+        return [v.accessibilityLabel isKindOfClass:NSString.class] ? v.accessibilityLabel : @"";
+    }
+    return @"";
+}
+static NSString *XEAttributionNormalized(NSString *text) {
+    NSMutableCharacterSet *spacing=[NSCharacterSet.whitespaceAndNewlineCharacterSet mutableCopy];
+    [spacing addCharactersInString:@"\u200B\u200E\u200F\u2060\uFEFF"];
+    return [[(text ?: @"") componentsSeparatedByCharactersInSet:spacing] componentsJoinedByString:@""];
+}
+static BOOL XEAttributionPlaceholder(NSString *text) {
+    return [@[@"・",@"·",@"•",@"⋅",@".",@"．",@"∙",@"‧",@"投稿者:",@"投稿者：",@"・投稿者:",@"・投稿者：",@"·投稿者:",@"·投稿者：",@"•投稿者:",@"•投稿者：",@"·From:",@"•From:",@"From:"] containsObject:text];
+}
+static UIView *XEMediaAttributionAncestor(UIView *v, UIView *post) {
+    for (UIView *p=v;p && p!=post;p=p.superview) {
+        if (XEIsMediaMetadataComponent(p)) return p;
+        if ([p isKindOfClass:UIScrollView.class]) break;
+    }
+    return nil;
+}
+static NSArray<UIView *> *XEAttributionScopeTree(UIView *root, NSUInteger limit) {
+    if (!root) return @[];
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:root];
+    for (NSUInteger i=0;i<queue.count && i<limit;i++) {
+        for (UIView *child in queue[i].subviews) {
+            if (queue.count>=limit) break;
+            [queue addObject:child];
+        }
+    }
+    return queue;
+}
+static BOOL XEAttributionHasRealText(UIView *container, UIView *candidate) {
+    // Include previously hidden text when a native cell is reused. A real
+    // author or source must restore the view instead of remaining hidden.
+    for (UIView *child in XEAttributionScopeTree(container,120)) {
+        if (child==candidate) continue;
+        NSString *text=XEAttributionNormalized(XEAttributionText(child));
+        if (text.length && !XEAttributionPlaceholder(text)) return YES;
+    }
+    return NO;
+}
+static void XERefreshEmptyAttribution(UIView *v) {
+    // Keep the known-working iPad path. On iPhone, never hide a measured row.
+    if (UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone) return;
+    UIView *post=XEPostAncestor(v);
+    UIView *container=XEMediaAttributionAncestor(v,post);
     NSNumber *prior=objc_getAssociatedObject(v,&XEEmptyAttributionKey);
+    // Accept custom text-rendering leaves on iPhone as well as UILabel.
+    // Avoid reading unrelated container accessibility summaries.
+    NSString *name=NSStringFromClass(v.class).lowercaseString;
+    BOOL textView=[v isKindOfClass:UILabel.class] || [v.layer isKindOfClass:CATextLayer.class] ||
+        [name containsString:@"label"] || [name containsString:@"textview"] ||
+        [name containsString:@"textnode"] || [name containsString:@"attributedtext"];
+    if (!container && !prior && (!textView || !post)) return;
+    NSString *normalized=XEAttributionNormalized(XEAttributionText(v));
+    BOOL match=NO;
+    if (XEAttributionPlaceholder(normalized)) {
+        if (!container && post && XENativeMediaBranch(v,post)) {
+            for (UIView *p=v;p && p!=post;p=p.superview) {
+                NSString *kind=NSStringFromClass(p.class).lowercaseString;
+                if ([kind containsString:@"attribution"] || [kind containsString:@"credit"] ||
+                    [kind containsString:@"mediametadata"]) { container=p; break; }
+            }
+        }
+        if (container) {
+            // Prefer the enclosing native attribution component over a text leaf.
+            UIView *scope=container;
+            for (UIView *p=container.superview;p && p!=post;p=p.superview) {
+                NSString *name=NSStringFromClass(p.class).lowercaseString;
+                if ([name containsString:@"attribution"] || [name containsString:@"credit"]) scope=p;
+                else break;
+            }
+            match=!XEAttributionHasRealText(scope,v);
+        } else if (post && XENativeMediaBranch(v,post) && normalized.length>1 && ![normalized isEqualToString:@"From:"]) {
+            match=YES;
+        }
+    }
     if (match) {
-        if (!prior) objc_setAssociatedObject(v,&XEEmptyAttributionKey,@(label.hidden),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!prior) {
+            objc_setAssociatedObject(v,&XEEmptyAttributionKey,@(v.hidden),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            static NSMutableSet<NSString *> *reported;
+            if (!reported) reported=[NSMutableSet new];
+            NSString *kind=NSStringFromClass(v.class);
+            if (![reported containsObject:kind]) {
+                [reported addObject:kind];
+                NSLog(@"[XEnhanced] empty media attribution hidden: %@",kind);
+            }
+        }
         if (!XEEmptyAttributionLabels) XEEmptyAttributionLabels=[NSHashTable weakObjectsHashTable];
-        [XEEmptyAttributionLabels addObject:label];
-        if (!label.hidden) label.hidden=YES;
+        [XEEmptyAttributionLabels addObject:v];
+        if (!v.hidden) v.hidden=YES;
     } else if (prior) {
-        if (label.hidden) label.hidden=prior.boolValue;
+        if (v.hidden) v.hidden=prior.boolValue;
         objc_setAssociatedObject(v,&XEEmptyAttributionKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [XEEmptyAttributionLabels removeObject:label];
+        [XEEmptyAttributionLabels removeObject:v];
+    }
+}
+// X 12.49: the lower video-details gate only checks media type and display
+// context. Inspect the actual entity rather than relying on the status model's
+// optional accessors. Native details sizing also uses a separate content test.
+// Preserve unknown entities, real names, titles and descriptions.
+typedef NS_ENUM(NSUInteger, XEVideoContentState) {
+    XEVideoContentUnknown=0, XEVideoContentPresent=1, XEVideoContentEmpty=2
+};
+static BOOL (*XEOrigNativeVideoDetails)(id,SEL,id,unsigned long long,long long);
+static BOOL (*XEOrigEntityVideoGate)(id,SEL,id,long long,BOOL);
+static BOOL (*XEOrigEntityVideoVisible)(id,SEL,id,unsigned long long);
+static CGSize (*XEOrigEntityVideoSize)(id,SEL,unsigned long long,id,unsigned long long,id);
+static BOOL XEVideoDetailsGetter(id owner, NSString *key, id __strong *result) {
+    SEL sel=NSSelectorFromString(key);
+    if (!owner || !XEHasObjectReturn(object_getClass(owner),sel,2)) return NO;
+    *result=XEGet(owner,key);
+    return YES;
+}
+static XEVideoContentState XEVideoStringState(id value) {
+    if (!value || value==NSNull.null) return XEVideoContentEmpty;
+    if (![value isKindOfClass:NSString.class]) return XEVideoContentUnknown;
+    return XEAttributionNormalized(value).length?XEVideoContentPresent:XEVideoContentEmpty;
+}
+static XEVideoContentState XEVideoEntityContent(id entity) {
+    if (!entity) return XEVideoContentUnknown;
+    // These selectors are called by T1StatusPhotoVideoDetailsView itself.
+    // Require known getters; do not interpret an absent selector as empty.
+    id source=nil,reference=nil,name=nil,username=nil,title=nil,description=nil;
+    if (!XEVideoDetailsGetter(entity,@"title",&title) ||
+        !XEVideoDetailsGetter(entity,@"mediaDescription",&description) ||
+        !XEVideoDetailsGetter(entity,@"sourceUser",&source)) return XEVideoContentUnknown;
+    XEVideoContentState t=XEVideoStringState(title),d=XEVideoStringState(description);
+    if (t==XEVideoContentPresent || d==XEVideoContentPresent) return XEVideoContentPresent;
+    if (t==XEVideoContentUnknown || d==XEVideoContentUnknown) return XEVideoContentUnknown;
+    if (!source || source==NSNull.null) return XEVideoContentEmpty;
+    if (!XEVideoDetailsGetter(source,@"userReference",&reference)) return XEVideoContentUnknown;
+    if (!reference || reference==NSNull.null) return XEVideoContentEmpty;
+    if (!XEVideoDetailsGetter(reference,@"displayFullName",&name) ||
+        !XEVideoDetailsGetter(reference,@"displayUsername",&username)) return XEVideoContentUnknown;
+    XEVideoContentState n=XEVideoStringState(name),u=XEVideoStringState(username);
+    if (n==XEVideoContentPresent || u==XEVideoContentPresent) return XEVideoContentPresent;
+    if (n==XEVideoContentUnknown || u==XEVideoContentUnknown) return XEVideoContentUnknown;
+    return XEVideoContentEmpty;
+}
+static BOOL XEVideoEntityIsEmpty(id entity) {
+    @try {
+        XEVideoContentState state=XEVideoEntityContent(entity);
+        return state==XEVideoContentEmpty;
+    } @catch (NSException *exception) {
+        (void)exception; return NO;
+    }
+}
+static BOOL XENativeVideoDetails(id cls,SEL cmd,id model,unsigned long long options,long long displayType) {
+    BOOL original=XEOrigNativeVideoDetails(cls,cmd,model,options,displayType);
+    if (!original || UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPhone) return original;
+    if (XEBool(model,@"isPromoted") || XEBool(model,@"isAdPreviewTweet") || XEBool(model,@"isAdsVideoCard")) return original;
+    @try {
+        id info=XEGet(model,@"primaryMediaInfo");
+        if (XEVideoEntityIsEmpty(XEGet(info,@"mediaEntity"))) {
+            return NO;
+        }
+    } @catch (NSException *exception) { (void)exception; }
+    return original;
+}
+static BOOL XEEntityVideoGate(id cls,SEL cmd,id entity,long long context,BOOL mixed) {
+    BOOL original=XEOrigEntityVideoGate(cls,cmd,entity,context,mixed);
+    if (!original || UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPhone) return original;
+    if (XEVideoEntityIsEmpty(entity)) { return NO; }
+    return original;
+}
+static BOOL XEEntityVideoVisible(id cls,SEL cmd,id entity,unsigned long long style) {
+    BOOL original=XEOrigEntityVideoVisible(cls,cmd,entity,style);
+    if (UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPhone || (style!=1 && style!=2)) return original;
+    if (original && XEVideoEntityIsEmpty(entity)) { return NO; }
+    return original;
+}
+static CGSize XEEntityVideoSize(id cls,SEL cmd,unsigned long long width,id entity,unsigned long long style,id switches) {
+    if (UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone && (style==1 || style==2)) {
+        if (XEVideoEntityIsEmpty(entity)) {
+            return CGSizeMake((CGFloat)width,0);
+        }
+    }
+    return XEOrigEntityVideoSize(cls,cmd,width,entity,style,switches);
+}
+static IMP XEVideoInstallMethod(Class cls, NSString *selector, BOOL classMethod,
+    const char *ret, const char *arguments, IMP replacement) {
+    if (!cls) return NULL;
+    Class target=classMethod?object_getClass(cls):cls;
+    SEL sel=NSSelectorFromString(selector);
+    Method m=class_getInstanceMethod(target,sel);
+    NSUInteger count=strlen(arguments);
+    if (!m || method_getNumberOfArguments(m)!=count+2) return NULL;
+    char type[64]={0}; method_getReturnType(m,type,sizeof(type));
+    if (ret[0]=='{') {
+        if (strcmp(type,@encode(CGSize))!=0) return NULL;
+    } else if (!strchr(ret,type[0]) || !type[0]) return NULL;
+    for (NSUInteger i=0;i<count;i++) {
+        char allowed[3]={arguments[i],0,0};
+        if (arguments[i]=='B') { allowed[1]='c'; }
+        if (!XEArgumentMatches(m,(unsigned int)i+2,allowed)) return NULL;
+    }
+    return XEReplace(target,sel,replacement);
+}
+static void XEInstallPhoneNativeVideoDetails(void) {
+    Class forward=NSClassFromString(@"T1StatusPhotoVideoForwardView");
+    Class inlineVideo=NSClassFromString(@"T1InlineVideoView");
+    Class details=NSClassFromString(@"T1StatusPhotoVideoDetailsView");
+    if (!XEOrigNativeVideoDetails) XEOrigNativeVideoDetails=(__typeof__(XEOrigNativeVideoDetails))XEVideoInstallMethod(forward,@"_t1_shouldShowVideoDetailsForStatusViewModel:options:displayType:",YES,"Bc","@Qq",(IMP)XENativeVideoDetails);
+    if (!XEOrigEntityVideoGate) XEOrigEntityVideoGate=(__typeof__(XEOrigEntityVideoGate))XEVideoInstallMethod(inlineVideo,@"shouldShowVideoDetailsForMediaEntity:inDisplayContext:isMixedMediaGrid:",YES,"Bc","@qB",(IMP)XEEntityVideoGate);
+    if (!XEOrigEntityVideoVisible) XEOrigEntityVideoVisible=(__typeof__(XEOrigEntityVideoVisible))XEVideoInstallMethod(details,@"hasVisibleContentForMediaEntity:displayStyle:",YES,"Bc","@Q",(IMP)XEEntityVideoVisible);
+    if (!XEOrigEntityVideoSize) XEOrigEntityVideoSize=(__typeof__(XEOrigEntityVideoSize))XEVideoInstallMethod(details,@"preferredSizeForMaxWidth:mediaEntity:displayStyle:featureSwitches:",YES,"{","Q@Q@",(IMP)XEEntityVideoSize);
+}
+static void XEInstallNativeAttributionLayout(void) {
+    if (UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone) {
+        XEInstallPhoneNativeVideoDetails();
+        return;
+    }
+    static NSMutableSet<NSString *> *installed;
+    if (!installed) installed=[NSMutableSet new];
+    for (NSString *name in @[@"T1MediaAttachmentAttributionView", @"T1FoundMediaItemAttributionView", @"T1MediaAttachmentHashtagVideoAttributionView", @"T1TwitterSwift.MediaAttributionPillView", @"_TtC14T1TwitterSwift24MediaAttributionPillView", @"T1MediaAttachmentView", @"T1MediaAttachmentsViewCell", @"T1StatusViewAttachmentContainerView", @"T1TwitterSwift.StatusMediaMetadataView", @"_TtC14T1TwitterSwift23StatusMediaMetadataView"]) {
+        Class cls=NSClassFromString(name);
+        if (!cls || ![cls isSubclassOfClass:UIView.class]) continue;
+        NSString *className=NSStringFromClass(cls);
+        if ([installed containsObject:className]) continue;
+        if (([name isEqualToString:@"T1MediaAttachmentView"] || [name isEqualToString:@"T1MediaAttachmentsViewCell"] ||
+            [name isEqualToString:@"T1StatusViewAttachmentContainerView"] || [name containsString:@"StatusMediaMetadataView"]) &&
+            UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPhone) continue;
+        SEL sel=@selector(layoutSubviews);
+        Method m=class_getInstanceMethod(cls,sel);
+        if (!m || method_getNumberOfArguments(m)!=2) continue;
+        char type[8]={0}; method_getReturnType(m,type,sizeof(type));
+        if (type[0]!='v') continue;
+        IMP previous=method_getImplementation(m);
+        IMP replacement=imp_implementationWithBlock(^(UIView *view) {
+            ((void(*)(id,SEL))previous)(view,sel);
+            if (NSThread.isMainThread) {
+                for (UIView *child in XEViewTree(view,120)) XERefreshEmptyAttribution(child);
+            }
+        });
+        if (!replacement) continue;
+        if (!XEReplace(cls,sel,replacement)) { imp_removeBlock(replacement); continue; }
+        [installed addObject:className];
+        NSLog(@"[XEnhanced] native media attribution hook installed %@",className);
     }
 }
 static void XEAvatarViewTick(void) {
-    for (UILabel *label in XEEmptyAttributionLabels.allObjects) XERefreshEmptyAttribution(label);
+    XEInstallNativeAttributionLayout();
+    for (UIView *label in XEEmptyAttributionLabels.allObjects) XERefreshEmptyAttribution(label);
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class] || scene.activationState!=UISceneActivationStateForegroundActive) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
@@ -7024,7 +7304,8 @@ static void XEAvatarViewTick(void) {
                 if (!XEIsPostView(v)) continue;
                 XEAvatarWatchPost(v);
 
-                for (UIView *child in XEViewTree(v,400)) XERefreshEmptyAttribution(child);
+                if (UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPhone)
+                    for (UIView *child in XEViewTree(v,400)) XERefreshEmptyAttribution(child);
                 // Request layout only on first discovery or preference change; never race UIKit with timer frame writes.
                 if (XEAvatarEnabled() && [objc_getAssociatedObject(v,&XEAvatarAppliedSizeKey) integerValue]!=XEAvatarSize()) {
                     [v setNeedsLayout];
@@ -7076,7 +7357,7 @@ __attribute__((constructor)) static void XEStart(void) {
         }
         [XEPrefs() registerDefaults:XEBackupDefaults()];
         XEApplyAppearance();
-        XEInstallCopy(); XEInstallLayout(); XEInstallWindowGesture(); XEInstallVideoMenu(); XEInstallMediaPreferences(); XEInstallProfileFeatures(); XEInstallNativePresentation(); XEInstallBodyTypography(); XEInstallWebLoginHooks();
+        XEInstallCopy(); XEInstallLayout(); XEInstallWindowGesture(); XEInstallVideoMenu(); XEInstallMediaPreferences(); XEInstallProfileFeatures(); XEInstallNativePresentation(); XEInstallBodyTypography(); XEInstallWebLoginHooks(); XEInstallNativeAttributionLayout();
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
           object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             (void)note; XEApplyAppearance(); XEInstallCopy(); XEInstallLayout(); XEInstallWindowGesture(); XEInstallVideoMenu(); XEInstallMediaPreferences(); XEInstallProfileFeatures(); XEInstallNativePresentation(); XEInstallBodyTypography(); XEInstallWebLoginHooks();
