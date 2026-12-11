@@ -39,8 +39,6 @@ xcodebuild -project XEnhanced.xcodeproj \
 
 Output: `build/Build/Products/Release-iphoneos/XEnhanced.dylib`
 
-CMake can also build the C++ portion. A CMake build on Linux does not generate the iOS dylib or validate the Objective-C/UIKit code.
-
 Keep `WebXTID.js` with the source tree because it is a resource used by the existing WebLogin integration.
 
 ## Releases

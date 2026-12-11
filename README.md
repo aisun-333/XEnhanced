@@ -39,13 +39,11 @@ xcodebuild -project XEnhanced.xcodeproj \
 
 成果物: `build/Build/Products/Release-iphoneos/XEnhanced.dylib`
 
-CMake による C++ 部分のみのビルドも可能です。Linux での CMake ビルドは iOS 向け dylib の生成や Objective-C / UIKit の検証を代替するものではありません。
-
 `WebXTID.js` は既存の WebLogin 関連機能に必要となるリソースです。配布時はソースと一緒に保持してください。
 
 ## リリース
 
-このリポジトリにはソースコードを置き、ビルド済み dylib,ipa は GitHub Releases の Assets で配布します。X 本体の IPA、署名証明書、個人の認証情報は含めません。
+このリポジトリにはソースコードを置き、ビルド済み dylib は GitHub Releases の Assets で配布します。X 本体の IPA、署名証明書、個人の認証情報は含めません。
 
 v1.0.0 は従来の開発版から公開用のバージョン番号を再設定したものです。iOS 向けの再ビルドと実機確認後に、そのビルド成果物をリリースしてください。
 
