@@ -8,7 +8,7 @@
 #include <TargetConditionals.h>
 #endif
 
-extern "C" const char *XEVersion(void) { return "1.0.0"; }
+extern "C" const char *XEVersion(void) { return "1.0.1"; }
 
 extern "C" int XENetworkReachability(void) {
 #if defined(__APPLE__)
