@@ -6130,18 +6130,16 @@ static BOOL XEGrokPostSwitch(id key) {
         ([key isEqualToString:@"grok_translations_post_translation_is_enabled"] ||
          [key isEqualToString:@"grok_translations_post_inline_translation_is_enabled"]);
 }
-// NeoFreeBird's media-carousel rules identify these three native feature switches.
-// X 12.49 ships them enabled for iPhone; preserve that UI when an experiment
-// selects the legacy grid. Do not override iPad or unrelated feature switches.
-static BOOL XEPhoneMediaCarouselSwitch(id key) {
-    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone ||
-        ![key isKindOfClass:NSString.class]) return NO;
+// Use the same native media-carousel switches on both supported device families.
+// Preserve X's own layout and scrolling implementation, including quoted posts.
+static BOOL XENativeMediaCarouselSwitch(id key) {
+    if (![key isKindOfClass:NSString.class]) return NO;
     return [key isEqualToString:@"ios_ui_multi_media_carousel_enabled"] ||
            [key isEqualToString:@"ios_ui_multi_media_carousel_avatar_avoidance_enabled"] ||
            [key isEqualToString:@"ios_ui_quote_tweet_multi_media_carousel_enabled"];
 }
 static BOOL XEForceNativeDisplaySwitch(id key) {
-    return XEGrokPostSwitch(key) || XEPhoneMediaCarouselSwitch(key);
+    return XEGrokPostSwitch(key) || XENativeMediaCarouselSwitch(key);
 }
 static NSMutableSet<NSString *> *XEGrokInstalled;
 static void XEInstallGrokSwitch(Class cls, NSString *name, BOOL objectResult) {
