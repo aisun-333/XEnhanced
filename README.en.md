@@ -4,7 +4,7 @@
 
 An unofficial UI enhancement project for the X client on iOS and iPadOS.
 
-[![Version](https://img.shields.io/badge/version-1.0.1-blue)](../../releases)
+[![Version](https://img.shields.io/badge/version-1.0.0-blue)](../../releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 ## Features
@@ -12,7 +12,7 @@ An unofficial UI enhancement project for the X client on iOS and iPadOS.
 - Desktop-style iPad layout, fixed sidebar, and adjustable right-column width.
 - Split-view post details, independently configurable from the desktop-style layout.
 - In the native layout, the right column appears only when opening post details.
-- Adjustable profile avatar size (native size by default, optional 32–72 pt adjustment), text size, theme, and accent color.
+- Adjustable profile avatar size (48 pt by default), text size, theme, and accent color.
 - Media saving, video player, post-to-image export, and link conversion.
 - Compatibility measures to preserve the native multi-image display.
 - Grok translation compatibility and a promoted-item display filter.
@@ -45,7 +45,7 @@ Keep `WebXTID.js` with the source tree because it is a resource used by the exis
 
 Source code belongs in this repository; compiled dylibs are distributed as GitHub Release assets. Do not include the X application IPA, signing certificates, or personal authentication information.
 
-Version 1.0.1 restores the native X profile avatar size by default and only changes it when manual adjustment is enabled. Rebuild for iOS and verify the result on a device before publishing the binary.
+Version 1.0.0 resets the version numbering of the previous development builds for public distribution. Rebuild for iOS and verify the result on a device before publishing the binary.
 
 ## License and credits
 

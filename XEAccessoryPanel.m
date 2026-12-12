@@ -141,11 +141,6 @@ static NSUserDefaults *XEPrefs(void) {
 }
 static const NSUInteger XEMediaLimit = 20;
 static NSString * const XEAvatarSizeKey = @"XEnhanced.TimelineAvatarSize";
-// Explicit opt-in: existing stored sizes must not override a native avatar by default.
-static NSString * const XEAvatarCustomEnabledKey = @"XEnhanced.TimelineAvatarCustomEnabled";
-static BOOL XEAvatarEnabled(void) {
-    return [XEPrefs() boolForKey:XEAvatarCustomEnabledKey];
-}
 static NSInteger XEAvatarSize(void) {
     NSNumber *n=[XEPrefs() objectForKey:XEAvatarSizeKey];
     return [n isKindOfClass:NSNumber.class] ? MAX(32,MIN(72,n.integerValue)) : 48;
@@ -943,7 +938,7 @@ typedef NS_ENUM(NSInteger, XESettingsPage) {
     if (section==17) return 5;
     if (section==24) return 1;
     if (section==26) return 3;
-    if (section==30) return 3;
+    if (section==30) return 2;
     if (section==28) return XEPlayerRates().count;
     if (section>=20) return XEFeatureRows(section).count;
     return section==6 ? 3 : 0;
@@ -997,7 +992,7 @@ typedef NS_ENUM(NSInteger, XESettingsPage) {
     if (section==26) return @"端末のフォントから通常・太字を個別に選べます。未選択の書体はポストの標準を使います。";
     if (section==28) return @"専用プレイヤーの初期速度です。標準プレイヤーは上の設定がオンで、対応するポスト動画の場合に適用します。";
     if (section==29) return @"ポストのメニューから本文をコピーします。";
-    if (section==30) return @"初期状態はiPhone・iPadともにX純正のサイズです。必要な場合のみサイズ調整をオンにしてください（32〜72pt）。以前の設定値はオンにした場合のみ使用されます。";
+    if (section==30) return @"iPhone・iPad対応。目安32〜72pt。iPadの初期状態は純正設定です。変更後はアプリを完全終了して再起動してください。標準アバター設定に適用されます。";
     if (section==0) return @"ポストURLをコピーすると、選択した形式に自動変換します。";
     if (section==1) return self.page==XESettingsLayout ? @"PC風レイアウトをオフにすると純正タブに戻り、トレンド等は右側に表示しません。スプリットビューがオンの場合、ポスト詳細を開いた時だけ右カラムを表示します。" : nil;
     if (section==2) return @"選択した画質以下のMP4を優先します。該当する画質がない場合は利用可能な最低画質を選びます。解像度不明の場合は利用可能なMP4を使用します。";
@@ -1045,18 +1040,10 @@ typedef NS_ENUM(NSInteger, XESettingsPage) {
     cell.textLabel.adjustsFontForContentSizeCategory=YES;
     cell.textLabel.numberOfLines=0;
     if (index.section==30) {
-        if (index.row==0) {
-            cell.textLabel.text=@"アイコンサイズを調整する";
-            UISwitch *toggle=[UISwitch new]; toggle.on=XEAvatarEnabled();
-            [toggle addTarget:self action:@selector(xeAvatarToggleChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView=toggle; cell.selectionStyle=UITableViewCellSelectionStyleNone;
-            return cell;
-        }
-        if (index.row==2) { cell.textLabel.text=@"X純正のサイズに戻す"; return cell; }
-        cell.textLabel.text=XEAvatarEnabled()?[NSString stringWithFormat:@"%ld pt",(long)XEAvatarSize()]:@"X純正（自動）";
+        if (index.row==1) { cell.textLabel.text=@"デフォルトに戻す"; return cell; }
+        cell.textLabel.text=[NSString stringWithFormat:@"%ld pt",(long)XEAvatarSize()];
         UISlider *slider=[[UISlider alloc] initWithFrame:CGRectMake(0,0,150,32)];
         slider.minimumValue=32; slider.maximumValue=72; slider.value=XEAvatarSize();
-        slider.enabled=XEAvatarEnabled();
         slider.accessibilityLabel=@"プロフィールアイコンサイズ";
         [slider addTarget:self action:@selector(xeAvatarSliderChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView=slider; cell.selectionStyle=UITableViewCellSelectionStyleNone;
@@ -1230,12 +1217,7 @@ typedef NS_ENUM(NSInteger, XESettingsPage) {
                 }
             }
 }
-- (void)xeAvatarToggleChanged:(UISwitch *)sender {
-    [XEPrefs() setBool:sender.on forKey:XEAvatarCustomEnabledKey];
-    [self.tableView reloadData];
-}
 - (void)xeAvatarSliderChanged:(UISlider *)slider {
-    if (!XEAvatarEnabled()) return;
     NSInteger size=lroundf(slider.value); slider.value=size;
     [XEPrefs() setInteger:size forKey:XEAvatarSizeKey];
     slider.accessibilityValue=[NSString stringWithFormat:@"%ld pt",(long)size];
@@ -1251,11 +1233,7 @@ typedef NS_ENUM(NSInteger, XESettingsPage) {
     }
     index=[self legacyIndex:index];
     if (index.section==30) {
-        if (index.row==2) {
-            [XEPrefs() removeObjectForKey:XEAvatarCustomEnabledKey];
-            [XEPrefs() removeObjectForKey:XEAvatarSizeKey];
-            [table reloadData];
-        }
+        if (index.row==1) { [XEPrefs() removeObjectForKey:XEAvatarSizeKey]; [table reloadData]; }
         return;
     }
     if (index.section==26) {
@@ -1434,10 +1412,7 @@ typedef NS_ENUM(NSInteger, XESettingsPage) {
     UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"設定を初期化" message:@"XEnhancedの設定を初期値に戻します。Xのログイン状態は変更しません。" preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:@"キャンセル" style:UIAlertActionStyleCancel handler:nil]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"初期化" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        (void)action; XEBackupApply(XEBackupDefaults());
-        [XEPrefs() removeObjectForKey:XEAvatarCustomEnabledKey];
-        [XEPrefs() removeObjectForKey:XEAvatarSizeKey];
-        [self.tableView reloadData]; [self requestLayoutRefresh];
+        (void)action; XEBackupApply(XEBackupDefaults()); [self.tableView reloadData]; [self requestLayoutRefresh];
     }]];
     [self presentViewController:confirm animated:YES completion:nil];
 }
@@ -6926,8 +6901,11 @@ static void XEConvenienceTick(void) {
     }
 }
 // Apply absolute geometry after native post layout; never compound transforms.
-static char XEAvatarBusyKey, XEAvatarAppliedSizeKey;
+static char XEAvatarGeometryKey, XEAvatarBusyKey, XEAvatarAppliedSizeKey;
 static NSMapTable<UIView *, NSArray *> *XEAvatarGeometry;
+static BOOL XEAvatarEnabled(void) {
+    return YES;
+}
 static BOOL XEAvatarRectEqual(CGRect a, CGRect b) {
     return fabs(a.origin.x-b.origin.x)<0.25 && fabs(a.origin.y-b.origin.y)<0.25 && fabs(a.size.width-b.size.width)<0.25 && fabs(a.size.height-b.size.height)<0.25;
 }
@@ -6969,7 +6947,6 @@ static void XEAvatarApplyPost(UIView *post) {
     }
     if (!avatar) return;
     CGFloat size=XEAvatarSize(), delta=size-native.size.width;
-    if (fabs(delta)<0.25 && fabs(size-native.size.height)<0.25) return;
     // Keep the leading edge fixed and reclaim the avatar column when a distinct content sibling exists.
     UIView *column=avatar, *content=nil;
     for (UIView *p=avatar.superview;p && p!=post.superview;p=p.superview) {
@@ -7016,15 +6993,13 @@ static void XEAvatarWatchPost(UIView *post) {
     IMP old=method_getImplementation(m);
     IMP replacement=imp_implementationWithBlock(^(UIView *v) {
         BOOL busy=[objc_getAssociatedObject(v,&XEAvatarBusyKey) boolValue];
-        if (busy || (!XEAvatarEnabled() && !objc_getAssociatedObject(v,&XEAvatarAppliedSizeKey))) {
-            ((void(*)(id,SEL))old)(v,sel); return;
-        }
+        if (busy) { ((void(*)(id,SEL))old)(v,sel); return; }
         objc_setAssociatedObject(v,&XEAvatarBusyKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         XEAvatarRestorePost(v);
         ((void(*)(id,SEL))old)(v,sel);
         XEAvatarApplyPost(v);
 
-        objc_setAssociatedObject(v,&XEAvatarAppliedSizeKey,XEAvatarEnabled()?@(XEAvatarSize()):nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(v,&XEAvatarAppliedSizeKey,@(XEAvatarSize()),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(v,&XEAvatarBusyKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     });
     if (!class_addMethod(cls,sel,replacement,method_getTypeEncoding(m))) method_setImplementation(class_getInstanceMethod(cls,sel),replacement);
@@ -7327,18 +7302,14 @@ static void XEAvatarViewTick(void) {
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
             for (UIView *v in XEFeatureVisibleTree(XEFeatureScanRoot(window),3800)) {
                 if (!XEIsPostView(v)) continue;
-                if (XEAvatarEnabled()) XEAvatarWatchPost(v);
+                XEAvatarWatchPost(v);
 
                 if (UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPhone)
                     for (UIView *child in XEViewTree(v,400)) XERefreshEmptyAttribution(child);
                 // Request layout only on first discovery or preference change; never race UIKit with timer frame writes.
                 if (XEAvatarEnabled() && [objc_getAssociatedObject(v,&XEAvatarAppliedSizeKey) integerValue]!=XEAvatarSize()) {
                     [v setNeedsLayout];
-                } else if (!XEAvatarEnabled() && objc_getAssociatedObject(v,&XEAvatarAppliedSizeKey)) {
-                    XEAvatarRestorePost(v);
-                    objc_setAssociatedObject(v,&XEAvatarAppliedSizeKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    [v setNeedsLayout];
-                }
+                } else if (!XEAvatarEnabled()) XEAvatarRestorePost(v);
             }
         }
     }
